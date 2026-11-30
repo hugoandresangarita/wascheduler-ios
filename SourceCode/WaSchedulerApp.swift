@@ -226,6 +226,11 @@ struct WaSchedulerApp: App {
                 print("Error solicitando permisos de notificación: \(error.localizedDescription)")
             }
         }
+
+        if let savedData = UserDefaults.standard.data(forKey: "wascheduler_cached_notif_payload"),
+           let savedPayload = try? JSONSerialization.jsonObject(with: savedData, options: []) as? [String: Any] {
+            ContentView.Coordinator.scheduleNotificationsFromPayload(savedPayload)
+        }
     }
 
     var body: some Scene {
@@ -373,77 +378,91 @@ struct ContentView: UIViewRepresentable {
             }
 
             if message.name == "syncAllNotifications", let payload = message.body as? [String: Any] {
-                let center = UNUserNotificationCenter.current()
-                let items = (payload["messages"] as? [[String: Any]]) ?? []
-                let reminderHours = (payload["reminderHours"] as? Int) ?? 2
-                let waMode = (payload["waMode"] as? String) ?? "whatsapp"
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []) {
+                    UserDefaults.standard.set(jsonData, forKey: "wascheduler_cached_notif_payload")
+                }
+                Self.scheduleNotificationsFromPayload(payload)
+                return
+            }
 
-                center.getPendingNotificationRequests { requests in
-                    let idsToRemove = requests.map { $0.identifier }.filter { !$0.hasPrefix("test_notif_") }
-                    center.removePendingNotificationRequests(withIdentifiers: idsToRemove)
+        static func scheduleNotificationsFromPayload(_ payload: [String: Any]) {
+            let center = UNUserNotificationCenter.current()
+            let items = (payload["messages"] as? [[String: Any]]) ?? []
+            let reminderHours = (payload["reminderHours"] as? Int) ?? 2
+            let waMode = (payload["waMode"] as? String) ?? "whatsapp"
 
-                    let formatter = DateFormatter()
-                    formatter.dateFormat = "yyyy-MM-dd HH:mm"
-                    formatter.locale = Locale(identifier: "en_US_POSIX")
-                    let now = Date()
+            center.getPendingNotificationRequests { requests in
+                let idsToRemove = requests.map { $0.identifier }.filter { !$0.hasPrefix("test_notif_") }
+                center.removePendingNotificationRequests(withIdentifiers: idsToRemove)
 
-                    struct ScheduledItem {
-                        let id: String
-                        let messageId: String
-                        let date: Date
-                        let title: String
-                        let body: String
-                        let isReminder: Bool
-                        let waQuery: String
+                let formatter = DateFormatter()
+                formatter.dateFormat = "yyyy-MM-dd HH:mm"
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                let now = Date()
+
+                struct ScheduledItem {
+                    let id: String
+                    let messageId: String
+                    let date: Date
+                    let title: String
+                    let body: String
+                    let isReminder: Bool
+                    let waQuery: String
+                }
+
+                var mainQueue: [ScheduledItem] = []
+                var reminderQueue: [ScheduledItem] = []
+
+                for item in items {
+                    guard let id = item["id"] as? String,
+                          let name = item["name"] as? String,
+                          let recipient = item["recipient"] as? String,
+                          let text = item["text"] as? String,
+                          let dateStr = item["date"] as? String,
+                          let timeStr = item["time"] as? String,
+                          let waQuery = item["waQuery"] as? String,
+                          let baseDate = formatter.date(from: "\(dateStr) \(timeStr)") else { continue }
+
+                    if baseDate > now {
+                        mainQueue.append(ScheduledItem(
+                            id: "\(id)_main",
+                            messageId: id,
+                            date: baseDate,
+                            title: "⏰ Envío pendiente: \(name)",
+                            body: "Para \(recipient): \(text)",
+                            isReminder: false,
+                            waQuery: waQuery
+                        ))
                     }
 
-                    var queue: [ScheduledItem] = []
-
-                    for item in items {
-                        guard let id = item["id"] as? String,
-                              let name = item["name"] as? String,
-                              let recipient = item["recipient"] as? String,
-                              let text = item["text"] as? String,
-                              let dateStr = item["date"] as? String,
-                              let timeStr = item["time"] as? String,
-                              let waQuery = item["waQuery"] as? String,
-                              let baseDate = formatter.date(from: "\(dateStr) \(timeStr)") else { continue }
-
-                        if baseDate > now {
-                            queue.append(ScheduledItem(
-                                id: "\(id)_main",
-                                messageId: id,
-                                date: baseDate,
-                                title: "⏰ Envío pendiente: \(name)",
-                                body: "Para \(recipient): \(text)",
-                                isReminder: false,
-                                waQuery: waQuery
-                            ))
-                        }
-
-                        if reminderHours > 0 {
-                            let stepSeconds = TimeInterval(reminderHours * 3600)
-                            for step in 1...12 {
-                                let remDate = baseDate.addingTimeInterval(stepSeconds * Double(step))
-                                if remDate > now && remDate.timeIntervalSince(now) <= 7 * 86400 {
-                                    queue.append(ScheduledItem(
-                                        id: "\(id)_rem_\(step)",
-                                        messageId: id,
-                                        date: remDate,
-                                        title: "⚠️ Tienes mensajes que no has enviado",
-                                        body: "Campaña '\(name)' para \(recipient) sigue pendiente. Mantén presionado para Listo, Posponer u Omitir.",
-                                        isReminder: true,
-                                        waQuery: waQuery
-                                    ))
-                                }
+                    if reminderHours > 0 {
+                        let stepSeconds = TimeInterval(reminderHours * 3600)
+                        for step in 1...8 {
+                            let remDate = baseDate.addingTimeInterval(stepSeconds * Double(step))
+                            if remDate > now && remDate.timeIntervalSince(now) <= 5 * 86400 {
+                                reminderQueue.append(ScheduledItem(
+                                    id: "\(id)_rem_\(step)",
+                                    messageId: id,
+                                    date: remDate,
+                                    title: "⚠️ Tienes mensajes que no has enviado",
+                                    body: "Campaña '\(name)' para \(recipient) sigue pendiente. Mantén presionado para Listo, Posponer u Omitir.",
+                                    isReminder: true,
+                                    waQuery: waQuery
+                                ))
                             }
                         }
                     }
+                }
 
-                    queue.sort { $0.date < $1.date }
-                    let topQueue = queue.prefix(60)
+                // Priorizar SIEMPRE todas las notificaciones principales (_main) y completar hasta 62 con los recordatorios más cercanos
+                mainQueue.sort { $0.date < $1.date }
+                reminderQueue.sort { $0.date < $1.date }
 
-                    for entry in topQueue {
+                var combined: [ScheduledItem] = Array(mainQueue.prefix(50))
+                let remainingSlots = max(0, 62 - combined.count)
+                combined.append(contentsOf: reminderQueue.prefix(remainingSlots))
+
+                for entry in combined {
                         let content = UNMutableNotificationContent()
                         content.title = entry.title
                         content.body = entry.body
@@ -471,8 +490,6 @@ struct ContentView: UIViewRepresentable {
                         center.add(request)
                     }
                 }
-                return
-            }
         }
 
         func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
