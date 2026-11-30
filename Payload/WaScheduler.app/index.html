@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WhatsApp Scheduler Pro</title>
+    <title>WhatsApp Scheduler Pro v16.0</title>
 
 
     <!-- PWA & iOS Native App Meta Tags -->
@@ -718,7 +718,7 @@
         <div class="flex flex-col h-full overflow-hidden">
             <div class="h-16 flex items-center justify-center lg:justify-start lg:px-6 border-b border-gray-100 shrink-0">
                 <i class="ph-fill ph-whatsapp-logo text-teal-600 text-3xl"></i>
-                <span class="ml-3 font-bold text-xl text-gray-800 hidden lg:block tracking-tight">WaScheduler</span>
+                <div class="ml-3 hidden lg:flex items-baseline gap-1.5"><span class="font-bold text-xl text-gray-800 tracking-tight">WaScheduler</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v16.0</span></div>
             </div>
             <nav class="mt-6 flex flex-col gap-2 px-4 shrink-0">
                 <a href="#" onclick="switchView('pending')" id="nav-pending" class="flex items-center gap-3 px-3 py-2.5 text-green-700 bg-green-50 rounded-lg transition-colors font-medium">
@@ -821,7 +821,7 @@
         <header id="mobile-header" class="md:hidden safe-top-header bg-white border-b border-gray-200 flex items-center px-3 justify-between shrink-0 z-20">
             <div class="flex items-center gap-2">
                 <i class="ph-fill ph-whatsapp-logo text-teal-600 text-xl"></i>
-                <span class="font-bold text-sm text-gray-800 tracking-tight">WaScheduler</span>
+                <span class="font-bold text-sm text-gray-800 tracking-tight">WaScheduler</span><span class="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v16.0</span>
                 <span id="sync-badge-mobile" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                     <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> Caché
                 </span>
@@ -1198,6 +1198,10 @@
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
                             <span id="upload-status" class="text-[10px] font-medium text-teal-600"></span>
+                            <button type="button" id="btn-sync-contacts" onclick="forceSyncContactsFromCloud()" class="bg-teal-50 text-teal-700 hover:bg-teal-100 px-2 py-1 md:px-3 md:py-2 rounded-lg text-[10px] md:text-sm font-semibold transition-colors border border-teal-200 shadow-sm flex items-center gap-1" title="Sincronizar contactos desde la nube">
+                                <i id="icon-sync-contacts" class="ph-bold ph-arrows-clockwise text-xs md:text-lg"></i>
+                                <span>Sincronizar</span>
+                            </button>
                             <button type="button" onclick="exportFullBackup()" class="bg-gray-50 text-gray-700 hover:bg-gray-100 px-2 py-1 md:px-3 md:py-2 rounded-lg text-[10px] md:text-sm font-medium transition-colors border border-gray-200 shadow-sm flex items-center gap-1" title="Descargar copia de seguridad JSON">
                                 <i class="ph ph-download-simple text-xs md:text-lg"></i>
                                 <span>Respaldo</span>
@@ -1608,7 +1612,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, collection, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, doc, setDoc, getDocs, collection, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // --- CONFIGURACIÓN DE FIREBASE ---
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'wa-scheduler-manual-app';
@@ -1729,6 +1733,9 @@
 
                     dirtyViews = { pending: true, campaigns: true, history: true, contacts: true };
                     renderActiveViewOnly();
+                    if (window.syncNativeNotifications && allMessages.length > 0) {
+                        window.syncNativeNotifications(allMessages);
+                    }
                     return true;
                 }
             } catch (e) {
@@ -2345,23 +2352,69 @@
                 console.error("Templates listen failed:", error);
             });
 
-            unsubMessages = onSnapshot(messagesRef, { includeMetadataChanges: true }, (snapshot) => {
-                const isFromCache = snapshot.metadata && snapshot.metadata.fromCache;
-                if (snapshot.empty && (!isDeviceOnline() || isFromCache) && allMessages.length > 0) {
-                    setSyncStatus(isDeviceOnline() ? 'syncing' : 'offline');
-                } else {
-                    allMessages = [];
-                    snapshot.forEach(doc => {
-                        allMessages.push({ id: doc.id, ...doc.data() });
-                    });
+            let msgRenderRaf = null;
+            const scheduleMessagesUpdate = (isFromCache) => {
+                if (msgRenderRaf) cancelAnimationFrame(msgRenderRaf);
+                msgRenderRaf = requestAnimationFrame(() => {
+                    msgRenderRaf = null;
                     dirtyViews.pending = true;
                     dirtyViews.campaigns = true;
                     dirtyViews.history = true;
+                    dirtyViews.contacts = true;
                     renderActiveViewOnly();
                     if (window.syncNativeNotifications) window.syncNativeNotifications(allMessages);
                     if (!isFromCache || allMessages.length > 0) {
                         saveToLocalCache();
                     }
+                });
+            };
+
+            window.forceSyncContactsFromCloud = async (silent = false) => {
+                if (!currentUserId || !db) return;
+                const btn = document.getElementById('btn-sync-contacts');
+                const icon = document.getElementById('icon-sync-contacts');
+                if (btn) btn.disabled = true;
+                if (icon) icon.classList.add('animate-spin');
+                try {
+                    const snap = await getDocs(contactsRef);
+                    const freshContacts = [];
+                    snap.forEach(d => {
+                        freshContacts.push({ id: d.id, ...d.data() });
+                    });
+                    if (freshContacts.length > 0 || isDeviceOnline()) {
+                        allContacts = freshContacts;
+                        localStorage.setItem('wascheduler_contacts_synced_once', '1');
+                        saveToLocalCache();
+                        dirtyViews.contacts = true;
+                        if (currentActiveView === 'contacts') {
+                            renderActiveViewOnly();
+                        }
+                        if (!silent) showToast(`Contactos sincronizados (${allContacts.length})`);
+                    }
+                } catch (err) {
+                    console.error("Error sincronizando contactos:", err);
+                    if (!silent) showToast("No se pudieron sincronizar los contactos", "error");
+                } finally {
+                    if (btn) btn.disabled = false;
+                    if (icon) icon.classList.remove('animate-spin');
+                    if (!initialContactsLoaded) {
+                        initialContactsLoaded = true;
+                        checkInitialDataComplete();
+                    }
+                }
+            };
+
+            unsubMessages = onSnapshot(messagesRef, { includeMetadataChanges: true }, (snapshot) => {
+                const isFromCache = snapshot.metadata && snapshot.metadata.fromCache;
+                if (snapshot.empty && (!isDeviceOnline() || isFromCache) && allMessages.length > 0) {
+                    setSyncStatus(isDeviceOnline() ? 'syncing' : 'offline');
+                } else {
+                    const nextMsgs = [];
+                    snapshot.forEach(doc => {
+                        nextMsgs.push({ id: doc.id, ...doc.data() });
+                    });
+                    allMessages = nextMsgs;
+                    scheduleMessagesUpdate(isFromCache);
                 }
 
                 if (!isDeviceOnline()) {
@@ -2376,7 +2429,7 @@
                 if (!initialMessagesLoaded) {
                     initialMessagesLoaded = true;
                     if (!initialContactsLoaded && !hasRenderedFromCache) {
-                        setLoadingProgress(Math.max(currentProgress, 55), "Mensajes listos. Cargando contactos...");
+                        setLoadingProgress(Math.max(currentProgress, 55), "Mensajes listos. Preparando libreta...");
                     }
                     checkInitialDataComplete();
                 }
@@ -2387,34 +2440,14 @@
                 checkInitialDataComplete();
             });
 
-            unsubContacts = onSnapshot(contactsRef, { includeMetadataChanges: true }, (snapshot) => {
-                const isFromCache = snapshot.metadata && snapshot.metadata.fromCache;
-                if (snapshot.empty && (!isDeviceOnline() || isFromCache) && allContacts.length > 0) {
-                    // Mantener contactos en caché local si estamos sin red
-                } else {
-                    allContacts = [];
-                    snapshot.forEach(doc => {
-                        allContacts.push({ id: doc.id, ...doc.data() });
-                    });
-                    dirtyViews.contacts = true;
-                    renderActiveViewOnly();
-                    if (!isFromCache || allContacts.length > 0) {
-                        saveToLocalCache();
-                    }
-                }
-
-                if (!initialContactsLoaded) {
-                    initialContactsLoaded = true;
-                    if (!initialMessagesLoaded && !hasRenderedFromCache) {
-                        setLoadingProgress(Math.max(currentProgress, 55), "Contactos listos. Cargando mensajes...");
-                    }
-                    checkInitialDataComplete();
-                }
-            }, (error) => {
-                console.error("Contacts listen failed:", error);
+            // Solo descargar contactos automáticamente la primera vez (cuando no hay caché local de contactos)
+            const hasContactsCached = Array.isArray(allContacts) && allContacts.length > 0 && localStorage.getItem('wascheduler_contacts_synced_once') === '1';
+            if (hasContactsCached) {
                 initialContactsLoaded = true;
                 checkInitialDataComplete();
-            });
+            } else {
+                window.forceSyncContactsFromCloud(true);
+            }
         }
 
         document.addEventListener('click', (e) => {
@@ -2491,26 +2524,43 @@
                 return;
             }
 
-            filteredContacts.sort((a,b) => a.name.localeCompare(b.name));
+            filteredContacts.sort((a,b) => (a.name || '').localeCompare(b.name || ''));
             const todayStr = new Date().toISOString().split('T')[0];
 
-            tableBody.innerHTML = filteredContacts.map((c, index) => {
-                const initial = c.name ? c.name.charAt(0).toUpperCase() : '?';
-                const getDigits = str => (str || '').replace(/\D/g, '');
-                const cDigits = getDigits(c.phone);
-                const contactMessages = allMessages.filter(m => {
-                    const mDigits = getDigits(m.recipient);
-                    return cDigits && mDigits && mDigits.length >= 7 && (cDigits.includes(mDigits) || mDigits.includes(cDigits));
-                });
+            // Pre-indexar estadísticas de mensajes por últimos 7 dígitos de teléfono en O(M)
+            const statsBySuffix = new Map();
+            for (let i = 0; i < allMessages.length; i++) {
+                const m = allMessages[i];
+                const digits = (m.recipient || '').replace(/\D/g, '');
+                if (digits.length < 7) continue;
+                const suffix = digits.slice(-7);
+                let st = statsBySuffix.get(suffix);
+                if (!st) {
+                    st = { scheduled: 0, todayQueue: 0, delivered: 0, failed: 0 };
+                    statsBySuffix.set(suffix, st);
+                }
+                if (m.status === 'pending') {
+                    st.scheduled += 1;
+                    if (m.date === todayStr) st.todayQueue += 1;
+                } else if (m.status === 'sent') {
+                    st.delivered += 1;
+                } else if (m.status === 'skipped') {
+                    st.failed += 1;
+                }
+            }
 
-                let scheduled = 0, todayQueue = 0, delivered = 0, failed = 0;
-                contactMessages.forEach(m => {
-                    if (m.status === 'pending') {
-                        scheduled += 1;
-                        if (m.date === todayStr) todayQueue += 1;
-                    } else if (m.status === 'sent') { delivered += 1; } 
-                    else if (m.status === 'skipped') { failed += 1; }
-                });
+            const MAX_VISIBLE_CONTACTS = window._contactsRenderLimit || 120;
+            const visibleContacts = filteredContacts.slice(0, MAX_VISIBLE_CONTACTS);
+
+            const rowsHtml = visibleContacts.map((c, index) => {
+                const initial = c.name ? c.name.charAt(0).toUpperCase() : '?';
+                const cDigits = (c.phone || '').replace(/\D/g, '');
+                const st = cDigits.length >= 7 ? statsBySuffix.get(cDigits.slice(-7)) : null;
+
+                const scheduled = st ? st.scheduled : 0;
+                const todayQueue = st ? st.todayQueue : 0;
+                const delivered = st ? st.delivered : 0;
+                const failed = st ? st.failed : 0;
                 const total = scheduled + delivered + failed;
                 const popoverId = `popover-${index}`;
 
@@ -2558,6 +2608,12 @@
                 `;
             }).join('');
 
+            const loadMoreRow = filteredContacts.length > MAX_VISIBLE_CONTACTS
+                ? `<tr><td colspan="4" class="px-4 py-3 text-center"><button type="button" onclick="window._contactsRenderLimit = (window._contactsRenderLimit || 120) + 150; renderContacts();" class="px-4 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-lg text-xs font-semibold">Mostrar más contactos (${visibleContacts.length} de ${filteredContacts.length})</button></td></tr>`
+                : '';
+
+            tableBody.innerHTML = rowsHtml + loadMoreRow;
+
             if (typeof window.renderCustomContactsDropdown === 'function') {
                 window.renderCustomContactsDropdown(document.getElementById('recipient')?.value || '');
             }
@@ -2570,7 +2626,12 @@
             if(isHidden) el.classList.remove('hidden');
         };
 
-        if(contactSearchInput) contactSearchInput.addEventListener('input', renderContacts);
+        let _contactSearchTimer = null;
+        if(contactSearchInput) contactSearchInput.addEventListener('input', () => {
+            window._contactsRenderLimit = 120;
+            clearTimeout(_contactSearchTimer);
+            _contactSearchTimer = setTimeout(renderContacts, 160);
+        });
 
         function renderUI() {
             const pending = [];
@@ -2636,13 +2697,8 @@
                 pendingList.innerHTML = pending.map(msg => createMessageCard(msg, true)).join('');
             }
 
-            renderSidebarList();
-            
-            if(!document.getElementById('view-history').classList.contains('hidden')) {
-                renderHistory();
-            }
-            if(!document.getElementById('view-campaigns').classList.contains('hidden')) {
-                renderCampaigns();
+            if (!isSimulatedMobile) {
+                renderSidebarList();
             }
         }
 
@@ -2650,7 +2706,11 @@
         const pendingDateInput = document.getElementById('pending-filter-date');
         const pendingDaysSelect = document.getElementById('pending-filter-days');
         
-        if(pendingSearchInput) pendingSearchInput.addEventListener('input', renderUI);
+        let _pendingSearchTimer = null;
+        if(pendingSearchInput) pendingSearchInput.addEventListener('input', () => {
+            clearTimeout(_pendingSearchTimer);
+            _pendingSearchTimer = setTimeout(renderUI, 160);
+        });
         if(pendingDateInput) pendingDateInput.addEventListener('change', renderUI);
         if(pendingDaysSelect) pendingDaysSelect.addEventListener('change', renderUI);
 
