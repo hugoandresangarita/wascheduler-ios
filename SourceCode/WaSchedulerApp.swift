@@ -384,6 +384,7 @@ struct ContentView: UIViewRepresentable {
                 Self.scheduleNotificationsFromPayload(payload)
                 return
             }
+        }
 
         static func scheduleNotificationsFromPayload(_ payload: [String: Any]) {
             let center = UNUserNotificationCenter.current()
