@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WhatsApp Scheduler Pro v17.0</title>
+    <title>WhatsApp Scheduler Pro v18.0</title>
 
 
     <!-- PWA & iOS Native App Meta Tags -->
@@ -306,26 +306,24 @@
             gap: 0.25rem !important;
         }
         .mobile-sim #history-filters-grid {
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 0.35rem !important;
+            width: 100% !important;
+        }
+        .mobile-sim #history-dates-pair {
             display: grid !important;
-            grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-            gap: 0.2rem !important;
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            gap: 0.35rem !important;
             width: 100% !important;
         }
-        .mobile-sim #history-filter-date-start,
-        .mobile-sim #history-filter-date-end,
-        .mobile-sim #history-filter-status {
-            padding: 0.2rem 0.2rem !important;
-            font-size: 9px !important;
-            border-radius: 0.4rem !important;
-            min-width: 0 !important;
-            width: 100% !important;
-        }
-        .mobile-sim #history-filter-date-start::-webkit-calendar-picker-indicator,
-        .mobile-sim #history-filter-date-end::-webkit-calendar-picker-indicator {
-            width: 10px !important;
-            height: 10px !important;
-            margin-left: 0 !important;
-            padding: 0 !important;
+        .ios-date-input {
+            -webkit-appearance: none;
+            appearance: none;
+            box-sizing: border-box;
+            min-width: 0;
+            max-width: 100%;
+            min-height: 2.25rem;
         }
         .mobile-sim #contacts-table th,
         .mobile-sim #contacts-table td {
@@ -346,6 +344,15 @@
         }
     </style>
     <script>
+        // Fecha local YYYY-MM-DD (evita el salto de día por UTC después de las 7:00 PM en Colombia)
+        window.getLocalDateStr = function(dateObj) {
+            var d = dateObj ? new Date(dateObj) : new Date();
+            var y = d.getFullYear();
+            var m = String(d.getMonth() + 1).padStart(2, '0');
+            var day = String(d.getDate()).padStart(2, '0');
+            return y + '-' + m + '-' + day;
+        };
+
         // Configuración de Apps de WhatsApp habilitadas (Normal, Business o Ambos)
         window.getWaSettings = function() {
             var normal = localStorage.getItem('wascheduler_en_normal');
@@ -718,7 +725,7 @@
         <div class="flex flex-col h-full overflow-hidden">
             <div class="h-16 flex items-center justify-center lg:justify-start lg:px-6 border-b border-gray-100 shrink-0">
                 <i class="ph-fill ph-whatsapp-logo text-teal-600 text-3xl"></i>
-                <div class="ml-3 hidden lg:flex items-baseline gap-1.5"><span class="font-bold text-xl text-gray-800 tracking-tight">WaScheduler</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v17.0</span></div>
+                <div class="ml-3 hidden lg:flex items-baseline gap-1.5"><span class="font-bold text-xl text-gray-800 tracking-tight">WaScheduler</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v18.0</span></div>
             </div>
             <nav class="mt-6 flex flex-col gap-2 px-4 shrink-0">
                 <a href="#" onclick="switchView('pending')" id="nav-pending" class="flex items-center gap-3 px-3 py-2.5 text-green-700 bg-green-50 rounded-lg transition-colors font-medium">
@@ -821,7 +828,7 @@
         <header id="mobile-header" class="md:hidden safe-top-header bg-white border-b border-gray-200 flex items-center px-3 justify-between shrink-0 z-20">
             <div class="flex items-center gap-2">
                 <i class="ph-fill ph-whatsapp-logo text-teal-600 text-xl"></i>
-                <span class="font-bold text-sm text-gray-800 tracking-tight">WaScheduler</span><span class="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v17.0</span>
+                <span class="font-bold text-sm text-gray-800 tracking-tight">WaScheduler</span><span class="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v18.0</span>
                 <span id="sync-badge-mobile" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                     <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> Caché
                 </span>
@@ -880,7 +887,7 @@
                         <div class="stat-icon-box w-5 h-5 md:w-12 md:h-12 rounded-full bg-green-50 group-hover:bg-green-100 transition-colors flex items-center justify-center mb-0.5 md:mb-0 md:mr-4 shrink-0"><i class="ph-fill ph-check-circle text-green-500 text-[11px] md:text-xl"></i></div>
                         <div class="min-w-0 w-full"><p class="stat-val text-xs md:text-2xl font-bold text-gray-900 leading-none" id="camp-completed">0</p><p class="text-[7.5px] md:text-[11px] text-gray-500 group-hover:text-green-700 uppercase tracking-tight font-semibold mt-0.5 truncate">Listas</p></div>
                     </div>
-                    <div onclick="switchView('pending')" class="bg-white p-1.5 md:p-5 rounded-lg md:rounded-2xl border-2 border-transparent hover:border-amber-300 flex flex-col md:flex-row items-center text-center md:text-left shadow-sm cursor-pointer hover:shadow-md transition-all group" title="Ir a pendientes de envío">
+                    <div onclick="openPendingTodayPast()" class="bg-white p-1.5 md:p-5 rounded-lg md:rounded-2xl border-2 border-transparent hover:border-amber-300 flex flex-col md:flex-row items-center text-center md:text-left shadow-sm cursor-pointer hover:shadow-md transition-all group" title="Ir a pendientes de envío">
                         <div class="stat-icon-box w-5 h-5 md:w-12 md:h-12 rounded-full bg-amber-50 group-hover:bg-amber-100 transition-colors flex items-center justify-center mb-0.5 md:mb-0 md:mr-4 shrink-0"><i class="ph-fill ph-clock-countdown text-amber-500 text-[11px] md:text-xl"></i></div>
                         <div class="min-w-0 w-full"><p class="stat-val text-xs md:text-2xl font-bold text-gray-900 leading-none" id="camp-pending-send">0</p><p class="text-[7.5px] md:text-[11px] text-gray-500 group-hover:text-amber-700 transition-colors uppercase tracking-tight font-semibold mt-0.5 truncate">Pendientes</p></div>
                     </div>
@@ -1163,20 +1170,33 @@
                     </div>
 
                     <!-- Filters -->
-                    <div id="history-filters-row" class="flex flex-col md:flex-row gap-1 md:gap-4 mb-1.5 md:mb-6 shrink-0 border-b border-gray-100 pb-1.5 md:pb-6 items-center flex-wrap">
+                    <div id="history-filters-row" class="flex flex-col md:flex-row gap-2 md:gap-3 mb-2 md:mb-6 shrink-0 border-b border-gray-100 pb-2 md:pb-6 items-stretch md:items-end flex-wrap">
                         <div class="w-full md:flex-1 md:min-w-[200px] relative">
-                            <i class="ph ph-magnifying-glass absolute left-2 md:left-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-xs md:text-lg"></i>
-                            <input type="text" id="history-search" placeholder="Buscar por nombre o contacto..." class="w-full pl-6 md:pl-9 pr-2 py-1 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-base md:text-sm focus:ring-2 focus:ring-green-500 outline-none transition-all" autocomplete="off">
+                            <i class="ph ph-magnifying-glass absolute left-2.5 md:left-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-xs md:text-lg pointer-events-none"></i>
+                            <input type="text" id="history-search" placeholder="Buscar por nombre o contacto..." class="w-full pl-8 md:pl-9 pr-2.5 py-2 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-green-500 outline-none transition-all" autocomplete="off">
                         </div>
-                        <div id="history-filters-grid" class="w-full md:w-auto grid grid-cols-3 md:flex items-center gap-1 md:gap-2">
-                            <input type="date" id="history-filter-date-start" class="w-full min-w-0 px-1 py-0.5 md:px-3 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-[9.5px] md:text-sm focus:ring-2 focus:ring-green-500 outline-none transition-all" title="Desde">
-                            <input type="date" id="history-filter-date-end" class="w-full min-w-0 px-1 py-0.5 md:px-3 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-[9.5px] md:text-sm focus:ring-2 focus:ring-green-500 outline-none transition-all cursor-pointer" title="Hasta">
-                            <select id="history-filter-status" class="w-full min-w-0 md:w-48 px-1 py-0.5 md:px-4 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-[9.5px] md:text-sm focus:ring-2 focus:ring-green-500 outline-none transition-all cursor-pointer">
-                                <option value="all">Todos</option>
-                                <option value="sent">Enviados</option>
-                                <option value="skipped">Omitidos</option>
-                                <option value="postponed">Pospuestos</option>
-                            </select>
+                        <div id="history-filters-grid" class="w-full md:w-auto flex flex-col md:flex-row items-stretch md:items-end gap-2">
+                            <div id="history-dates-pair" class="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-end">
+                                <div class="min-w-0 flex flex-col">
+                                    <label for="history-filter-date-start" class="text-[10px] font-semibold text-gray-500 mb-0.5 pl-0.5">Desde</label>
+                                    <input type="date" id="history-filter-date-start" class="ios-date-input w-full px-2 py-1.5 md:px-3 md:py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs md:text-sm text-gray-800 focus:ring-2 focus:ring-green-500 outline-none transition-all" title="Desde">
+                                </div>
+                                <div class="min-w-0 flex flex-col">
+                                    <label for="history-filter-date-end" class="text-[10px] font-semibold text-gray-500 mb-0.5 pl-0.5">Hasta</label>
+                                    <input type="date" id="history-filter-date-end" class="ios-date-input w-full px-2 py-1.5 md:px-3 md:py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs md:text-sm text-gray-800 focus:ring-2 focus:ring-green-500 outline-none transition-all" title="Hasta">
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2 w-full md:w-auto">
+                                <select id="history-filter-status" class="flex-1 md:w-44 min-h-[36px] px-2.5 py-1.5 md:px-3.5 md:py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs md:text-sm text-gray-800 focus:ring-2 focus:ring-green-500 outline-none transition-all cursor-pointer">
+                                    <option value="all">Todos</option>
+                                    <option value="sent">Enviados</option>
+                                    <option value="skipped">Omitidos</option>
+                                    <option value="postponed">Pospuestos</option>
+                                </select>
+                                <button type="button" onclick="clearHistoryFilters()" class="px-2.5 py-1.5 md:py-2 min-h-[36px] bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-lg text-xs font-semibold shrink-0 transition-colors" title="Limpiar filtros">
+                                    Limpiar
+                                </button>
+                            </div>
                         </div>
                     </div>
                     
@@ -2280,7 +2300,7 @@
                         if (!msg || msg.status !== 'pending') continue;
                         const currentDateObj = new Date(msg.date + 'T12:00:00');
                         currentDateObj.setDate(currentDateObj.getDate() + 1);
-                        const newDateStr = currentDateObj.toISOString().split('T')[0];
+                        const newDateStr = window.getLocalDateStr(currentDateObj);
                         const currentPostponedDays = msg.totalPostponedDays || 0;
 
                         const docRef = doc(db, 'artifacts', appId, 'users', currentUserId, 'messages', id);
@@ -2486,7 +2506,7 @@
                 if (searchInput) searchInput.value = contactName;
                 
                 if (category === 'today' && dateInput) {
-                    dateInput.value = new Date().toISOString().split('T')[0];
+                    dateInput.value = window.getLocalDateStr();
                 } else if (dateInput) {
                     dateInput.value = '';
                 }
@@ -2525,7 +2545,7 @@
             }
 
             filteredContacts.sort((a,b) => (a.name || '').localeCompare(b.name || ''));
-            const todayStr = new Date().toISOString().split('T')[0];
+            const todayStr = window.getLocalDateStr();
 
             // Pre-indexar estadísticas de mensajes por últimos 7 dígitos de teléfono en O(M)
             const statsBySuffix = new Map();
@@ -2647,12 +2667,12 @@
             
             const todayObj = new Date();
             todayObj.setHours(0,0,0,0);
-            const todayStr = todayObj.toISOString().split('T')[0];
+            const todayStr = window.getLocalDateStr(todayObj);
 
             const getTargetDateStr = (daysToAdd) => {
                 const d = new Date(todayObj);
                 d.setDate(d.getDate() + parseInt(daysToAdd, 10));
-                return d.toISOString().split('T')[0];
+                return window.getLocalDateStr(d);
             };
 
             allMessages.forEach(msg => {
@@ -2804,7 +2824,7 @@
             const searchInput = document.getElementById('campaign-search');
             if(!searchInput) return;
             const search = searchInput.value.toLowerCase();
-            const todayStr = new Date().toISOString().split('T')[0];
+            const todayStr = window.getLocalDateStr();
             
             let allCampaignsArray = [];
             
@@ -2993,7 +3013,9 @@
                 `;
             }
 
-            const listHtml = filteredCampaigns.map(camp => {
+            const maxCamp = (campaignMode === 'flat') ? (window._campaignsRenderLimit || 80) : filteredCampaigns.length;
+            const visibleCampaigns = filteredCampaigns.slice(0, maxCamp);
+            const listHtml = visibleCampaigns.map(camp => {
                 if (campaignMode === 'grouped') {
                     const dasharray = 100;
                     const dashoffset = 100 - camp.progress;
@@ -3202,7 +3224,10 @@
             
             const listContainer = document.getElementById('campaign-list');
             if(listHtml) {
-                listContainer.innerHTML = listHtml;
+                const loadMoreCamp = filteredCampaigns.length > maxCamp
+                    ? `<div class="py-3 text-center col-span-12"><button type="button" onclick="window._campaignsRenderLimit = (window._campaignsRenderLimit || 80) + 100; renderCampaigns();" class="px-4 py-2 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-lg text-xs font-semibold">Mostrar más mensajes (${visibleCampaigns.length} de ${filteredCampaigns.length})</button></div>`
+                    : '';
+                listContainer.innerHTML = listHtml + loadMoreCamp;
             } else {
                 listContainer.innerHTML = `
                     <div class="h-full flex flex-col items-center justify-center text-gray-400 py-10">
@@ -3213,7 +3238,12 @@
         }
 
         const campSearchInput = document.getElementById('campaign-search');
-        if(campSearchInput) campSearchInput.addEventListener('input', renderCampaigns);
+        let _campSearchTimer = null;
+        if(campSearchInput) campSearchInput.addEventListener('input', () => {
+            window._campaignsRenderLimit = 80;
+            clearTimeout(_campSearchTimer);
+            _campSearchTimer = setTimeout(renderCampaigns, 160);
+        });
 
         window.openSingleMessagePreview = (id) => {
             const msg = allMessages.find(m => m.id === id);
@@ -3249,6 +3279,17 @@
             document.getElementById('campaign-preview-modal').classList.replace('flex', 'hidden');
         };
 
+        window.openPendingTodayPast = () => {
+            const pSearch = document.getElementById('pending-search');
+            const pDate = document.getElementById('pending-filter-date');
+            const pDays = document.getElementById('pending-filter-days');
+            if (pSearch) pSearch.value = '';
+            if (pDate) pDate.value = '';
+            if (pDays) pDays.value = 'today_past';
+            dirtyViews.pending = true;
+            switchView('pending');
+        };
+
         window.filterFromSummaryCard = (statusType) => {
             campaignFilterState.status = statusType;
             const statusSelect = document.getElementById('camp-filter-status');
@@ -3268,8 +3309,8 @@
             const end = new Date();
             const start = new Date();
             if (days > 0) start.setDate(end.getDate() - days);
-            document.getElementById('camp-filter-start').value = start.toISOString().split('T')[0];
-            document.getElementById('camp-filter-end').value = end.toISOString().split('T')[0];
+            document.getElementById('camp-filter-start').value = window.getLocalDateStr(start);
+            document.getElementById('camp-filter-end').value = window.getLocalDateStr(end);
         };
 
         window.clearFilterSection = (section) => {
@@ -3341,14 +3382,33 @@
                     </div>
                 `;
             } else {
-                historyList.innerHTML = historyData.map(msg => createMessageCard(msg, false)).join('');
+                const maxHist = window._historyRenderLimit || 60;
+                const visibleHist = historyData.slice(0, maxHist);
+                const loadMoreHist = historyData.length > maxHist
+                    ? `<div class="py-3 text-center"><button type="button" onclick="window._historyRenderLimit = (window._historyRenderLimit || 60) + 80; renderHistory();" class="px-4 py-2 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-lg text-xs font-semibold">Mostrar más (${visibleHist.length} de ${historyData.length})</button></div>`
+                    : '';
+                historyList.innerHTML = visibleHist.map(msg => createMessageCard(msg, false)).join('') + loadMoreHist;
             }
         }
 
-        if(historySearchInput) historySearchInput.addEventListener('input', renderHistory);
-        if(historyStatusFilter) historyStatusFilter.addEventListener('change', renderHistory);
-        if(historyDateStart) historyDateStart.addEventListener('change', renderHistory);
-        if(historyDateEnd) historyDateEnd.addEventListener('change', renderHistory);
+        window.clearHistoryFilters = () => {
+            if (historySearchInput) historySearchInput.value = '';
+            if (historyDateStart) historyDateStart.value = '';
+            if (historyDateEnd) historyDateEnd.value = '';
+            if (historyStatusFilter) historyStatusFilter.value = 'all';
+            window._historyRenderLimit = 60;
+            renderHistory();
+        };
+
+        let _historySearchTimer = null;
+        if(historySearchInput) historySearchInput.addEventListener('input', () => {
+            window._historyRenderLimit = 60;
+            clearTimeout(_historySearchTimer);
+            _historySearchTimer = setTimeout(renderHistory, 160);
+        });
+        if(historyStatusFilter) historyStatusFilter.addEventListener('change', () => { window._historyRenderLimit = 60; renderHistory(); });
+        if(historyDateStart) historyDateStart.addEventListener('change', () => { window._historyRenderLimit = 60; renderHistory(); });
+        if(historyDateEnd) historyDateEnd.addEventListener('change', () => { window._historyRenderLimit = 60; renderHistory(); });
 
         function renderSidebarList(filterText = '') {
             if(!sidebarMessageList) return;
@@ -3413,8 +3473,8 @@
             var h12 = h % 12 || 12;
             var timeLabel = h12 + ':' + m + ' ' + ampm;
 
-            var todayStr = new Date().toISOString().split('T')[0];
-            var nextDayStr = new Date(nextDate.getTime() - (nextDate.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+            var todayStr = window.getLocalDateStr();
+            var nextDayStr = window.getLocalDateStr(nextDate);
             var dayPrefix = (nextDayStr !== todayStr) ? 'mañana ' : '';
 
             var sentInfo = passedSteps > 0 ? (' · ' + passedSteps + ' rec.') : '';
@@ -3432,7 +3492,7 @@
                 badgeClass = 'bg-amber-100 text-amber-700';
                 iconClass = 'ph-clock text-amber-500';
                 
-                const todayStr = new Date().toISOString().split('T')[0];
+                const todayStr = window.getLocalDateStr();
                 if (msg.date < todayStr) {
                     urgencyClass = 'border-red-300 bg-red-50/50 shadow-sm shadow-red-100';
                     badgeClass = 'bg-red-100 text-red-700';
@@ -3477,7 +3537,7 @@
             const copyPhoneBtn = purePhone ? `<button onclick="copyPhoneNumber('${purePhone}')" title="Copiar número (${purePhone})" class="p-0.5 md:p-1 bg-white shadow-sm border border-gray-200 rounded text-gray-500 hover:text-teal-600 hover:border-teal-200 transition-colors shrink-0"><i class="ph ph-copy text-[11px] md:text-xs"></i></button>` : '';
 
             if (isSimulatedMobile) {
-                const mobileMoraBadge = isPending && msg.date < new Date().toISOString().split('T')[0]
+                const mobileMoraBadge = isPending && msg.date < window.getLocalDateStr()
                     ? `<span class="bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase tracking-tight flex items-center gap-0.5 shrink-0"><i class="ph-fill ph-warning-circle"></i> Mora</span>`
                     : '';
 
@@ -4334,7 +4394,7 @@
             renderSelectedRecipients();
             document.getElementById('msg-text').value = msg.text || '';
             const today = new Date();
-            const localTodayStr = new Date(today.getTime() - (today.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+            const localTodayStr = window.getLocalDateStr(today);
             document.getElementById('msg-date').value = localTodayStr;
             document.getElementById('msg-time').value = msg.time || '08:00';
             if (window.triggerNativeHaptic) window.triggerNativeHaptic('light');
@@ -4353,7 +4413,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'WaScheduler_Backup_' + new Date().toISOString().split('T')[0] + '.json';
+            a.download = 'WaScheduler_Backup_' + window.getLocalDateStr() + '.json';
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -4363,31 +4423,50 @@
         };
 
         window.markAsSent = async (id) => {
-            if (!currentUserId) return; 
+            if (!currentUserId) return;
+            const msg = allMessages.find(m => m.id === id);
+            if(!msg) return;
+            const prevStatus = msg.status;
+            // Actualización optimista inmediata
+            msg.status = 'sent';
+            dirtyViews = { pending: true, campaigns: true, history: true, contacts: true };
+            renderActiveViewOnly();
+            saveToLocalCache();
+            if (window.syncNativeNotifications) window.syncNativeNotifications(allMessages);
+            if (window.triggerNativeHaptic) window.triggerNativeHaptic('success');
+            showToast("Marcado como enviado");
             try {
-                const msg = allMessages.find(m => m.id === id);
-                if(!msg) return;
                 const docRef = doc(db, 'artifacts', appId, 'users', currentUserId, 'messages', id);
                 await updateDoc(docRef, { status: 'sent', actionAt: serverTimestamp() });
-                if (window.triggerNativeHaptic) window.triggerNativeHaptic('success');
-                showToast("Marcado como enviado");
             } catch (err) {
                 console.error("Error updating:", err);
-                showToast("Error al actualizar.", "error");
+                msg.status = prevStatus;
+                dirtyViews = { pending: true, campaigns: true, history: true, contacts: true };
+                renderActiveViewOnly();
+                showToast("Error al actualizar en la nube.", "error");
             }
         };
 
         window.skipMessage = async (id) => {
-            if (!currentUserId) return; 
+            if (!currentUserId) return;
+            const msg = allMessages.find(m => m.id === id);
+            if(!msg) return;
+            const prevStatus = msg.status;
+            msg.status = 'skipped';
+            dirtyViews = { pending: true, campaigns: true, history: true, contacts: true };
+            renderActiveViewOnly();
+            saveToLocalCache();
+            if (window.syncNativeNotifications) window.syncNativeNotifications(allMessages);
+            showToast("Mensaje omitido", "info");
             try {
-                const msg = allMessages.find(m => m.id === id);
-                if(!msg) return;
                 const docRef = doc(db, 'artifacts', appId, 'users', currentUserId, 'messages', id);
                 await updateDoc(docRef, { status: 'skipped', actionAt: serverTimestamp() });
-                showToast("Mensaje omitido", "info");
             } catch (err) {
                 console.error("Error skipping:", err);
-                showToast("Error al omitir.", "error");
+                msg.status = prevStatus;
+                dirtyViews = { pending: true, campaigns: true, history: true, contacts: true };
+                renderActiveViewOnly();
+                showToast("Error al omitir en la nube.", "error");
             }
         };
 
@@ -4415,7 +4494,7 @@
                 if(!msg) return;
                 const currentDateObj = new Date(msg.date + 'T12:00:00');
                 currentDateObj.setDate(currentDateObj.getDate() + daysToPostpone);
-                const newDateStr = currentDateObj.toISOString().split('T')[0];
+                const newDateStr = window.getLocalDateStr(currentDateObj);
                 const currentPostponedDays = msg.totalPostponedDays || 0;
 
                 const docRef = doc(db, 'artifacts', appId, 'users', currentUserId, 'messages', messageToPostpone);
@@ -4847,7 +4926,7 @@
                 if (window.resetRecurrenceSelections) window.resetRecurrenceSelections();
                 document.getElementById('msg-end-date').removeAttribute('required');
                 const nowReset = new Date();
-                document.getElementById('msg-date').value = new Date(nowReset.getTime() - (nowReset.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                document.getElementById('msg-date').value = window.getLocalDateStr(nowReset);
                 document.getElementById('msg-time').value = '08:00';
                 
             } catch (err) {
@@ -4864,9 +4943,20 @@
             switchView('pending'); 
             
             const today = new Date();
-            const localTodayStr = new Date(today.getTime() - (today.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+            const localTodayStr = window.getLocalDateStr(today);
             document.getElementById('msg-date').value = localTodayStr;
             document.getElementById('msg-time').value = '08:00';
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    dirtyViews.pending = true;
+                    dirtyViews.campaigns = true;
+                    renderActiveViewOnly();
+                    if (window.syncNativeNotifications && allMessages.length > 0) {
+                        window.syncNativeNotifications(allMessages);
+                    }
+                }
+            });
 
             setInterval(() => {
                 if (!document.getElementById('view-pending').classList.contains('hidden')) {
