@@ -85,6 +85,26 @@ class WebViewBridge {
     }
 }
 
+enum WhatsAppUsernameLink {
+    static func open(username: String, text: String) {
+        let handle = username.lowercased()
+        guard handle.range(of: "^[a-z0-9_.]{3,35}$", options: .regularExpression) != nil,
+              handle.range(of: "^[0-9]+$", options: .regularExpression) == nil else { return }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "wa.me"
+        components.path = "/" + handle
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        components.percentEncodedQuery = "text=" + (text.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")
+        guard let url = components.url else { return }
+        DispatchQueue.main.async {
+            // The official username link opens the chat; copy the message in case prefill is unsupported.
+            UIPasteboard.general.string = text
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        }
+    }
+}
+
 class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AppNotificationDelegate()
 
@@ -133,6 +153,29 @@ class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             return
         }
 
+        if let username = userInfo["waUsername"] as? String, !username.isEmpty {
+            let text = (userInfo["waText"] as? String) ?? ""
+            if (userInfo["waConfirmUsername"] as? Bool) == true {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                          let root = scene.windows.first?.rootViewController else { return }
+                    let alert = UIAlertController(title: "Confirmar destinatario", message: "¿Abrir el chat del nombre de usuario @\(username)?", preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+                    alert.addAction(UIAlertAction(title: "Abrir WhatsApp", style: .default) { _ in
+                        WhatsAppUsernameLink.open(username: username, text: text)
+                    })
+                    root.present(alert, animated: true)
+                }
+            } else {
+                WhatsAppUsernameLink.open(username: username, text: text)
+            }
+            completionHandler()
+            return
+        }
+        if (userInfo["waNeedsRecipient"] as? Bool) == true {
+            completionHandler()
+            return
+        }
         let mode = (userInfo["waMode"] as? String) ?? "whatsapp"
         let query = (userInfo["waQuery"] as? String) ?? ""
 
@@ -254,6 +297,7 @@ struct ContentView: UIViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         
         config.userContentController.add(context.coordinator, name: "openExternal")
+        config.userContentController.add(context.coordinator, name: "openUsername")
         config.userContentController.add(context.coordinator, name: "syncAllNotifications")
         config.userContentController.add(context.coordinator, name: "testNotification")
         config.userContentController.add(context.coordinator, name: "webAppReady")
@@ -340,6 +384,12 @@ struct ContentView: UIViewRepresentable {
                 return
             }
 
+            if message.name == "openUsername", let body = message.body as? [String: Any],
+               let username = body["username"] as? String, let text = body["text"] as? String {
+                WhatsAppUsernameLink.open(username: username, text: text)
+                return
+            }
+
             if message.name == "openExternal", let urlString = message.body as? String, let url = URL(string: urlString) {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
                 return
@@ -409,6 +459,10 @@ struct ContentView: UIViewRepresentable {
                     let body: String
                     let isReminder: Bool
                     let waQuery: String
+                    let waUsername: String
+                    let waText: String
+                    let waNeedsRecipient: Bool
+                    let waConfirmUsername: Bool
                 }
 
                 var mainQueue: [ScheduledItem] = []
@@ -424,6 +478,9 @@ struct ContentView: UIViewRepresentable {
                           let waQuery = item["waQuery"] as? String,
                           let baseDate = formatter.date(from: "\(dateStr) \(timeStr)") else { continue }
 
+                    let waUsername = (item["waUsername"] as? String) ?? ""
+                    let waNeedsRecipient = (item["waNeedsRecipient"] as? Bool) ?? false
+                    let waConfirmUsername = (item["waConfirmUsername"] as? Bool) ?? false
                     if baseDate > now {
                         mainQueue.append(ScheduledItem(
                             id: "\(id)_main",
@@ -432,7 +489,7 @@ struct ContentView: UIViewRepresentable {
                             title: "⏰ Envío pendiente: \(name)",
                             body: "Para \(recipient): \(text)",
                             isReminder: false,
-                            waQuery: waQuery
+                            waQuery: waQuery, waUsername: waUsername, waText: text, waNeedsRecipient: waNeedsRecipient, waConfirmUsername: waConfirmUsername
                         ))
                     }
 
@@ -448,7 +505,7 @@ struct ContentView: UIViewRepresentable {
                                     title: "⚠️ Tienes mensajes que no has enviado",
                                     body: "Campaña '\(name)' para \(recipient) sigue pendiente. Mantén presionado para Listo, Posponer u Omitir.",
                                     isReminder: true,
-                                    waQuery: waQuery
+                                    waQuery: waQuery, waUsername: waUsername, waText: text, waNeedsRecipient: waNeedsRecipient, waConfirmUsername: waConfirmUsername
                                 ))
                             }
                         }
@@ -481,7 +538,11 @@ struct ContentView: UIViewRepresentable {
                                 "messageId": entry.messageId,
                                 "actionType": "open_wa",
                                 "waMode": waMode,
-                                "waQuery": entry.waQuery
+                                "waQuery": entry.waQuery,
+                                "waUsername": entry.waUsername,
+                                "waText": entry.waText,
+                                "waNeedsRecipient": entry.waNeedsRecipient,
+                                "waConfirmUsername": entry.waConfirmUsername
                             ]
                         }
 

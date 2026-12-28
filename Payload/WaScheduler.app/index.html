@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WhatsApp Scheduler Pro v18.0</title>
+    <title>WhatsApp Scheduler Pro v18.2</title>
 
 
     <!-- PWA & iOS Native App Meta Tags -->
@@ -448,20 +448,83 @@
             if (m) m.classList.replace('flex', 'hidden');
         };
 
-        window._pendingWaChoice = null;
-        window.handleSendClick = function(e, phone, encodedText) {
-            if (e) e.preventDefault();
-            var text = decodeURIComponent(encodedText || '');
-            var cleanPhone = (phone || '').replace(/[^\d]/g, '');
-            var mode = window.getWaMode();
+        // A WhatsApp recipient is either an international phone or a unique username.
+        // Never strip letters from a username or send to an unqualified contact name.
+        window.parseWaTarget = function(raw, contacts) {
+            const original = String(raw || '').trim();
+            const hasLabel = original.includes('|');
+            let value = (hasLabel ? original.split('|').pop() : original).trim();
+            let explicitUsername = value.startsWith('@');
+            const directLink = value.match(/^(?:https?:\/\/)?(?:www\.)?wa\.me\/([^/?#]+)(?:[/?#].*)?$/i);
+            if (directLink) {
+                try { value = decodeURIComponent(directLink[1]).trim(); } catch (_) { return null; }
+                explicitUsername = value.startsWith('@') || /[a-z_.]/i.test(value);
+            }
+            if (!explicitUsername && /^\+?[\d\s().-]+$/.test(value)) {
+                const phone = value.replace(/\D/g, '');
+                if (phone.length >= 7 && phone.length <= 15) return { type: 'phone', value: phone };
+                return null;
+            }
+            if (!explicitUsername && !hasLabel && !directLink) {
+                const matches = (contacts || []).filter(c => String(c.name || '').trim().toLowerCase() === value.toLowerCase());
+                const targets = new Map();
+                matches.forEach(c => {
+                    const target = window.parseWaTarget(c.phone, []);
+                    if (target) targets.set(target.type + ':' + target.value, {...target, contact: c});
+                });
+                if (targets.size === 1) return targets.values().next().value;
+                if (matches.length) return null; // ambiguous or unusable contact
+                const trailingPhone = value.match(/(?:^|\s)(\+\d[\d\s().-]{6,})$/);
+                if (trailingPhone) return window.parseWaTarget(trailingPhone[1], []);
+            }
+            const username = value.replace(/^@/, '').toLowerCase();
+            if (/^[a-z0-9_.]{3,35}$/.test(username) && !/^\d+$/.test(username)) {
+                return { type: 'username', value: username, explicit: explicitUsername || !!directLink || hasLabel };
+            }
+            return null;
+        };
 
+        window.usernameLink = function(username, text) {
+            // WhatsApp documents wa.me/username. The text query is best-effort for usernames.
+            return 'https://wa.me/' + encodeURIComponent(username) + '?text=' + encodeURIComponent(text || '');
+        };
+
+        window._pendingWaChoice = null;
+        window.handleSendClick = function(e, target, encodedText) {
+            if (e) e.preventDefault();
+            const text = decodeURIComponent(encodedText || '');
+            if (!target) {
+                alert('Destinatario no válido. Edita el mensaje y escribe un número internacional o @nombredeusuario exacto.');
+                return false;
+            }
+            if (target.type === 'username') {
+                // HTTPS username links are documented; no documented separate Business scheme.
+                const url = window.usernameLink(target.value, text);
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.openUsername) {
+                    window.webkit.messageHandlers.openUsername.postMessage({ username: target.value, text: text });
+                } else {
+                    // Copy synchronously before opening, because prefill is not guaranteed.
+                    let copied = false;
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { copied = document.execCommand('copy'); } catch (_) {}
+                    ta.remove();
+                    if (!copied && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+                    window.open(url, '_blank');
+                }
+                return false;
+            }
+            const mode = window.getWaMode();
             if (mode === 'both') {
-                window._pendingWaChoice = { phone: cleanPhone, text: text };
-                var m = document.getElementById('wa-choose-app-modal');
+                window._pendingWaChoice = { phone: target.value, text: text };
+                const m = document.getElementById('wa-choose-app-modal');
                 if (m) m.classList.replace('hidden', 'flex');
                 return false;
             }
-            window.launchWhatsAppDirect(mode, cleanPhone, text);
+            window.launchWhatsAppDirect(mode, target.value, text);
             return false;
         };
 
@@ -475,24 +538,11 @@
         };
 
         window.launchWhatsAppDirect = function(scheme, cleanPhone, text) {
-            var isIOSWebView = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.openExternal);
-            if (isIOSWebView) {
-                var targetUrl = '';
-                if (scheme === 'whatsapp-smb') {
-                    targetUrl = cleanPhone
-                        ? 'whatsapp-smb://send?phone=' + cleanPhone + '&text=' + encodeURIComponent(text)
-                        : 'whatsapp-smb://send?text=' + encodeURIComponent(text);
-                } else {
-                    targetUrl = cleanPhone
-                        ? 'https://api.whatsapp.com/send?phone=' + cleanPhone + '&text=' + encodeURIComponent(text)
-                        : 'https://api.whatsapp.com/send?text=' + encodeURIComponent(text);
-                }
-                window.webkit.messageHandlers.openExternal.postMessage(targetUrl);
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.openExternal) {
+                const prefix = scheme === 'whatsapp-smb' ? 'whatsapp-smb://send?' : 'https://api.whatsapp.com/send?';
+                window.webkit.messageHandlers.openExternal.postMessage(prefix + 'phone=' + cleanPhone + '&text=' + encodeURIComponent(text));
             } else {
-                var webUrl = cleanPhone
-                    ? 'https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent(text)
-                    : 'https://web.whatsapp.com/send?text=' + encodeURIComponent(text);
-                window.open(webUrl, '_blank');
+                window.open('https://wa.me/' + cleanPhone + '?text=' + encodeURIComponent(text), '_blank');
             }
         };
 
@@ -519,11 +569,12 @@
             var pendingPayload = [];
             messages.forEach(function(msg) {
                 if (msg.status === 'pending') {
-                    var phoneMatch = (msg.recipient || '').match(/[\+\d\s-]{8,}/);
-                    var cleanPhone = phoneMatch ? phoneMatch[0].replace(/[^\d]/g, '') : '';
-                    var waQuery = cleanPhone
-                        ? 'phone=' + cleanPhone + '&text=' + encodeURIComponent(msg.text || '')
-                        : 'text=' + encodeURIComponent(msg.text || '');
+                    var target = window.resolveScheduledRecipient
+                        ? window.resolveScheduledRecipient(msg.recipient) : window.parseWaTarget(msg.recipient, []);
+                    var waQuery = target && target.type === 'phone'
+                        ? 'phone=' + target.value + '&text=' + encodeURIComponent(msg.text || '')
+                        : '';
+                    var waUsername = target && target.type === 'username' ? target.value : '';
 
                     pendingPayload.push({
                         id: msg.id,
@@ -532,7 +583,10 @@
                         text: msg.text || '',
                         date: msg.date,
                         time: msg.time,
-                        waQuery: waQuery
+                        waQuery: waQuery,
+                        waUsername: waUsername,
+                        waConfirmUsername: !!waUsername && !target.explicit,
+                        waNeedsRecipient: !waQuery && !waUsername
                     });
                 }
             });
@@ -725,7 +779,7 @@
         <div class="flex flex-col h-full overflow-hidden">
             <div class="h-16 flex items-center justify-center lg:justify-start lg:px-6 border-b border-gray-100 shrink-0">
                 <i class="ph-fill ph-whatsapp-logo text-teal-600 text-3xl"></i>
-                <div class="ml-3 hidden lg:flex items-baseline gap-1.5"><span class="font-bold text-xl text-gray-800 tracking-tight">WaScheduler</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v18.0</span></div>
+                <div class="ml-3 hidden lg:flex items-baseline gap-1.5"><span class="font-bold text-xl text-gray-800 tracking-tight">WaScheduler</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v18.2</span></div>
             </div>
             <nav class="mt-6 flex flex-col gap-2 px-4 shrink-0">
                 <a href="#" onclick="switchView('pending')" id="nav-pending" class="flex items-center gap-3 px-3 py-2.5 text-green-700 bg-green-50 rounded-lg transition-colors font-medium">
@@ -828,7 +882,7 @@
         <header id="mobile-header" class="md:hidden safe-top-header bg-white border-b border-gray-200 flex items-center px-3 justify-between shrink-0 z-20">
             <div class="flex items-center gap-2">
                 <i class="ph-fill ph-whatsapp-logo text-teal-600 text-xl"></i>
-                <span class="font-bold text-sm text-gray-800 tracking-tight">WaScheduler</span><span class="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v18.0</span>
+                <span class="font-bold text-sm text-gray-800 tracking-tight">WaScheduler</span><span class="text-[9px] font-bold px-1 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">v18.2</span>
                 <span id="sync-badge-mobile" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                     <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> Caché
                 </span>
@@ -1006,7 +1060,7 @@
                             <label class="block text-xs md:text-sm font-medium text-gray-700 mb-1">Destinatarios (Agrega uno o varios)</label>
                             <div class="flex gap-1.5 md:gap-2 relative">
                                 <div class="flex-1 relative">
-                                    <input type="text" id="recipient" placeholder="Busca contacto o escribe número..." class="w-full pl-3 pr-8 py-2 md:pl-4 md:pr-9 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-base md:text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none transition-all" autocomplete="off" />
+                                    <input type="text" id="recipient" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Contacto, número o @usuario" class="w-full pl-3 pr-8 py-2 md:pl-4 md:pr-9 md:py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-base md:text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none transition-all" autocomplete="off" />
                                     <button type="button" id="btn-toggle-contacts-dropdown" onclick="toggleContactsDropdown()" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-teal-600 p-1" title="Ver lista de contactos">
                                         <i class="ph-bold ph-caret-down text-sm"></i>
                                     </button>
@@ -1019,6 +1073,7 @@
                                 </button>
                             </div>
                             <div id="custom-contacts-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-2xl z-50 max-h-52 overflow-y-auto custom-scrollbar divide-y divide-gray-100"></div>
+                            <p class="text-[10px] text-gray-500 mt-1">Para un nombre de usuario de WhatsApp, escribe @usuario (sin espacios) o pega su enlace wa.me.</p>
                             <div id="selected-recipients-container" class="flex flex-wrap gap-1.5 mt-2"></div>
                         </div>
                         
@@ -1327,7 +1382,7 @@
                 <!-- Destinatario simple (para mensaje individual) -->
                 <div id="edit-single-recipient-wrap">
                     <label class="block text-sm font-medium text-gray-700 mb-1">Destinatario</label>
-                    <input type="text" id="edit-msg-recipient" class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-purple-500 outline-none">
+                    <input type="text" id="edit-msg-recipient" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Número o @usuario" class="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-purple-500 outline-none">
                 </div>
 
                 <!-- Destinatarios múltiples (para campaña completa) -->
@@ -1335,7 +1390,7 @@
                     <label class="block text-sm font-medium text-gray-700 mb-1">Destinatarios de la Campaña (Agrega uno o varios)</label>
                     <div class="flex gap-2 relative">
                         <div class="flex-1 relative">
-                            <input type="text" id="edit-recipient-input" placeholder="Busca contacto o escribe número..." class="w-full pl-3.5 pr-9 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none" autocomplete="off">
+                            <input type="text" id="edit-recipient-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Contacto, número o @usuario" class="w-full pl-3.5 pr-9 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none" autocomplete="off">
                             <button type="button" onclick="toggleEditContactsDropdown()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-purple-600 p-1" title="Ver lista de contactos">
                                 <i class="ph-bold ph-caret-down text-sm"></i>
                             </button>
@@ -1472,18 +1527,20 @@
                 <button onclick="closeCampaignPreviewModal()" class="text-gray-400 hover:text-gray-600 absolute top-4 right-4"><i class="ph ph-x text-lg"></i></button>
             </div>
             
-            <div class="p-6 min-h-[350px] flex flex-col" style="background-color: #efeae2; background-image: url('https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png'); background-size: cover; background-position: center;">
+            <div class="p-6 min-h-[160px] max-h-[40vh] overflow-y-auto flex flex-col" style="background-color: #efeae2; background-image: url('https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png'); background-size: cover; background-position: center;">
                 <div class="bg-[#d9fdd3] text-gray-900 p-3 rounded-lg rounded-tl-none shadow-sm max-w-[85%] text-sm whitespace-pre-wrap relative" id="preview-msg-text"></div>
                 <div class="mt-auto pt-6" id="preview-warning-box">
                     <div class="bg-[#fef6ca] text-amber-800 p-3 rounded-xl shadow-sm text-xs flex gap-3 items-center">
                         <i class="ph-fill ph-warning-circle text-amber-600 text-xl shrink-0"></i>
-                        <p class="font-medium">Las ediciones tendrán efecto a partir del próximo envío. Los mensajes en fila de hoy ya están bloqueados.</p>
+                        <p class="font-medium">Las ediciones se aplicarán a los mensajes pendientes. Los mensajes pendientes de hoy también se actualizarán. Los enviados y omitidos se conservarán.</p>
                     </div>
                 </div>
             </div>
             
             <div class="p-4 bg-white flex flex-col gap-3 shrink-0">
                 <button onclick="closeCampaignPreviewModal()" class="w-full py-3 px-4 bg-green-600 hover:bg-green-700 text-white font-medium rounded-xl transition-colors">Entendido</button>
+                <button id="btn-preview-send" type="button" class="hidden w-full py-2.5 px-4 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-xl items-center justify-center gap-2"></button>
+                <button id="btn-preview-done" type="button" class="hidden w-full py-2.5 px-4 bg-green-50 border border-green-200 text-green-700 font-semibold rounded-xl items-center justify-center gap-2"><i class="ph ph-check"></i> Marcar como enviado</button>
                 <button id="btn-edit-future" class="w-full py-3 px-4 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 font-medium rounded-xl transition-colors flex items-center justify-center gap-2">
                     <i class="ph ph-pencil-simple text-lg"></i> Editar próximos mensajes
                 </button>
@@ -3176,6 +3233,7 @@
                                     <span class="text-[10px] font-medium flex items-center gap-1 ${camp.status === 'Programado' ? 'text-amber-500' : camp.status === 'Enviado' ? 'text-green-600' : camp.status === 'Cola de hoy' ? 'text-blue-600' : camp.status === 'No enviado' ? 'text-red-600' : 'text-gray-500'}">
                                         <i class="ph-fill ${camp.icon} text-xs"></i> ${camp.status}
                                     </span>
+                                    ${msg.status === 'pending' ? `<button type="button" onclick="sendScheduledMessage(event, '${msg.id}')" class="px-1.5 py-1 bg-green-600 text-white rounded-md text-[10px] font-semibold flex items-center gap-1"><i class="ph ph-whatsapp-logo"></i> ${isEarlyMessage(msg) ? 'Adelantar envío' : 'Enviar'}</button>` : ''}
                                     <button onclick="toggleMobileMsgDetail('${msg.id}')" class="text-[10px] font-medium text-green-600 hover:text-[#21838f] flex items-center gap-1 transition-colors">
                                         <span id="mob-detail-text-${msg.id}">Más detalles</span>
                                         <i id="mob-detail-icon-${msg.id}" class="ph ph-caret-down text-[10px]"></i>
@@ -3213,6 +3271,7 @@
                                     </span>
                                 </div>
                                 <div class="md:col-span-1 flex items-center justify-end gap-1 pr-2">
+                                    ${msg.status === 'pending' ? `<button type="button" onclick="sendScheduledMessage(event, '${msg.id}')" class="w-8 h-8 flex items-center justify-center text-green-700 bg-green-50 border border-green-200 rounded-md" title="${isEarlyMessage(msg) ? 'Adelantar envío' : 'Enviar ahora'}" aria-label="${isEarlyMessage(msg) ? 'Adelantar envío' : 'Enviar ahora'}"><i class="ph ph-whatsapp-logo text-lg"></i></button>` : ''}
                                     <button onclick="openSingleMessagePreview('${msg.id}')" class="w-8 h-8 flex items-center justify-center text-teal-600 bg-white hover:bg-teal-50 border border-teal-100 rounded-md transition-colors" title="Ver / Editar"><i class="ph ph-eye text-lg"></i></button>
                                     <button onclick="deleteMessage('${msg.id}')" class="w-8 h-8 flex items-center justify-center text-red-500 bg-white hover:bg-red-50 border border-red-100 rounded-md transition-colors" title="Eliminar"><i class="ph ph-trash text-lg"></i></button>
                                 </div>
@@ -3245,11 +3304,67 @@
             _campSearchTimer = setTimeout(renderCampaigns, 160);
         });
 
+        window.resolveScheduledRecipient = recipient => window.parseWaTarget(recipient, allContacts);
+
+        function normalizeRecipient(raw) {
+            const target = window.resolveScheduledRecipient(raw);
+            if (!target) return null;
+            if (target.contact) return target.contact.name + '  |  ' + target.contact.phone;
+            if (target.type === 'username') {
+                const label = String(raw).includes('|') ? String(raw).split('|')[0].trim() + '  |  ' : '';
+                return label + '@' + target.value;
+            }
+            return String(raw).trim();
+        }
+
+        function messagePhone(msg) {
+            const target = window.resolveScheduledRecipient(msg.recipient);
+            return target && target.type === 'phone' ? target.value : '';
+        }
+
+        function isEarlyMessage(msg) {
+            return new Date(msg.date + 'T' + (msg.time || '00:00')).getTime() > Date.now();
+        }
+
+        window.sendScheduledMessage = (event, id) => {
+            const msg = allMessages.find(m => m.id === id);
+            if (!msg || msg.status !== 'pending') return;
+            // Opening WhatsApp does not mean the message has been sent.
+            if (event) event.preventDefault();
+            const target = window.resolveScheduledRecipient(msg.recipient);
+            // Legacy bare names are ambiguous. Confirm the exact username, rather than opening an unrelated chat.
+            if (target && target.type === 'username' && !target.explicit &&
+                !window.confirm('¿Abrir el chat del nombre de usuario @' + target.value + '?')) return false;
+            if (target && target.type === 'username') showToast('Abriendo @' + target.value + '. Si el texto no aparece, pégalo en el chat.', 'info');
+            return window.handleSendClick(event, target, encodeURIComponent(msg.text || ''));
+        };
+
+        function configurePreviewSend(msg) {
+            const send = document.getElementById('btn-preview-send');
+            const done = document.getElementById('btn-preview-done');
+            const pending = !!msg && msg.status === 'pending';
+            [send, done].forEach(button => {
+                button.classList.toggle('hidden', !pending);
+                button.classList.toggle('flex', pending);
+            });
+            send.onclick = null;
+            done.onclick = null;
+            if (!pending) return;
+            send.innerHTML = '<i class="ph ph-whatsapp-logo text-lg"></i> ' + (isEarlyMessage(msg) ? 'Adelantar envío' : 'Enviar ahora');
+            send.onclick = event => window.sendScheduledMessage(event, msg.id);
+            done.onclick = async () => {
+                if (!await showConfirmDialog('¿Confirmas que ya enviaste este mensaje por WhatsApp?')) return;
+                closeCampaignPreviewModal();
+                await window.markAsSent(msg.id);
+            };
+        }
+
         window.openSingleMessagePreview = (id) => {
             const msg = allMessages.find(m => m.id === id);
             if(!msg) return;
             document.getElementById('preview-msg-text').textContent = msg.text;
             document.getElementById('preview-warning-box').classList.add('hidden');
+            configurePreviewSend(msg);
             const btn = document.getElementById('btn-edit-future');
             btn.innerHTML = '<i class="ph ph-pencil-simple text-lg"></i> Editar mensaje';
             btn.onclick = () => {
@@ -3266,6 +3381,7 @@
             if(!targetMsg) return;
             document.getElementById('preview-msg-text').textContent = targetMsg.text;
             document.getElementById('preview-warning-box').classList.remove('hidden');
+            configurePreviewSend(null);
             const btn = document.getElementById('btn-edit-future');
             btn.innerHTML = '<i class="ph ph-pencil-simple text-lg"></i> Editar próximos mensajes';
             btn.onclick = () => {
@@ -3508,11 +3624,11 @@
             const safeText = msg.text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
             const safeRecipient = msg.recipient.replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-            const phoneMatch = safeRecipient.match(/[\+\d\s-]{8,}/);
-            const purePhone = phoneMatch ? phoneMatch[0].replace(/[^\d+]/g, '') : '';
-            const waLink = purePhone 
-                ? `https://wa.me/${purePhone.replace('+', '')}?text=${encodeURIComponent(msg.text)}` 
-                : `https://web.whatsapp.com/send?text=${encodeURIComponent(msg.text)}`;
+            const purePhone = messagePhone(msg);
+            const target = window.resolveScheduledRecipient(msg.recipient);
+            const waLink = target && target.type === 'username' && target.explicit
+                ? window.usernameLink(target.value, msg.text)
+                : purePhone ? 'https://wa.me/' + purePhone + '?text=' + encodeURIComponent(msg.text) : '#';
 
             let recBadge = '';
             if(msg.isRecurring && msg.frequency) {
@@ -3552,8 +3668,8 @@
 
                 const mobileFooterActions = isPending
                     ? `<div class="mt-2 pt-1.5 border-t border-gray-200/60 grid grid-cols-3 gap-1">
-                           <a href="${waLink}" data-wa-send="1" onclick="return handleSendClick(event, '${purePhone}', '${encodeURIComponent(msg.text)}')" class="py-1 px-1.5 bg-[#25D366] hover:bg-[#128C7E] text-white text-[10px] font-semibold rounded-md flex items-center justify-center gap-1 transition-colors shadow-sm">
-                               <i class="ph-bold ph-whatsapp-logo text-xs"></i> Enviar
+                           <a href="${waLink}" data-wa-send="1" onclick="return sendScheduledMessage(event, '${msg.id}')" class="py-1 px-1.5 bg-[#25D366] hover:bg-[#128C7E] text-white text-[10px] font-semibold rounded-md flex items-center justify-center gap-1 transition-colors shadow-sm">
+                               <i class="ph-bold ph-whatsapp-logo text-xs"></i> ${isEarlyMessage(msg) ? 'Adelantar' : 'Enviar'}
                            </a>
                            <button onclick="markAsSent('${msg.id}')" class="py-1 px-1.5 bg-green-600 hover:bg-green-700 text-white text-[10px] font-semibold rounded-md flex items-center justify-center gap-1 transition-colors shadow-sm">
                                <i class="ph-bold ph-check text-xs"></i> Listo
@@ -3614,8 +3730,8 @@
 
             const actions = isPending ? `
                 <div class="mt-3 pt-2.5 border-t border-gray-200/60 grid grid-cols-2 sm:flex gap-1.5 md:gap-2 flex-wrap">
-                    <a href="${waLink}" data-wa-send="1" onclick="return handleSendClick(event, '${purePhone}', '${encodeURIComponent(msg.text)}')" class="col-span-1 sm:flex-1 sm:min-w-[100px] py-1.5 md:py-2 px-2.5 bg-[#25D366] hover:bg-[#128C7E] text-white text-xs md:text-sm font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors shadow-sm">
-                        <i class="ph ph-whatsapp-logo text-base md:text-lg"></i> Enviar
+                    <a href="${waLink}" data-wa-send="1" onclick="return sendScheduledMessage(event, '${msg.id}')" class="col-span-1 sm:flex-1 sm:min-w-[100px] py-1.5 md:py-2 px-2.5 bg-[#25D366] hover:bg-[#128C7E] text-white text-xs md:text-sm font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors shadow-sm">
+                        <i class="ph ph-whatsapp-logo text-base md:text-lg"></i> ${isEarlyMessage(msg) ? 'Adelantar envío' : 'Enviar'}
                     </a>
                     <button onclick="markAsSent('${msg.id}')" class="col-span-1 sm:flex-1 sm:min-w-[85px] py-1.5 md:py-2 px-2.5 bg-green-600 hover:bg-green-700 text-white text-xs md:text-sm font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors shadow-sm">
                         <i class="ph ph-check"></i> Listo
@@ -3730,8 +3846,12 @@
                 ? sorted.filter(c => (c.name || '').toLowerCase().includes(query) || (c.phone || '').toLowerCase().includes(query))
                 : sorted;
 
+            if (query.startsWith('@') || /^(?:https?:\/\/)?wa\.me\//i.test(query)) {
+                dropdown.innerHTML = '<div class="px-3.5 py-3 text-xs text-gray-500 text-center">Pulsa Agregar para usar este destinatario directamente.</div>';
+                return;
+            }
             if (matches.length === 0) {
-                dropdown.innerHTML = `<div class="px-3.5 py-3 text-xs text-gray-400 text-center">${allContacts.length === 0 ? 'No hay contactos guardados' : 'Sin coincidencias — pulsa Agregar para usar este número'}</div>`;
+                dropdown.innerHTML = `<div class="px-3.5 py-3 text-xs text-gray-400 text-center">${allContacts.length === 0 ? 'No hay contactos guardados' : 'Sin coincidencias — pulsa Agregar para usar el número o @usuario'}</div>`;
                 return;
             }
 
@@ -3797,7 +3917,8 @@
         recipientInputEl.addEventListener('input', (e) => {
             const val = e.target.value;
             const btn = document.getElementById('btn-copy-recipient');
-            if (val.includes('+') || /\d{7,}/.test(val)) btn.classList.remove('hidden');
+            const target = window.resolveScheduledRecipient(val);
+            if (target && target.type === 'phone') btn.classList.remove('hidden');
             else btn.classList.add('hidden');
             window.openContactsDropdown();
         });
@@ -3827,14 +3948,17 @@
 
         const addRecipientToList = () => {
             const input = document.getElementById('recipient');
-            const val = input.value.trim();
-            if (!val) return;
+            const raw = input.value.trim();
+            if (!raw) return;
+            const val = normalizeRecipient(raw);
+            if (!val) { showToast('Escribe un número, @usuario exacto o selecciona un contacto.', 'error'); return; }
             
             if (!selectedRecipients.includes(val)) {
                 selectedRecipients.push(val);
                 renderSelectedRecipients();
                 input.value = '';
                 document.getElementById('btn-copy-recipient').classList.add('hidden');
+                window.closeContactsDropdown();
             } else {
                 showToast("Este destinatario ya está en la lista", "info");
                 input.value = '';
@@ -3851,9 +3975,9 @@
 
         document.getElementById('btn-copy-recipient').addEventListener('click', () => {
             const val = document.getElementById('recipient').value;
-            const match = val.match(/\+?\d+/g); 
-            if (match) {
-                const numberToCopy = match.join(''); 
+            const target = window.resolveScheduledRecipient(val);
+            if (target && target.type === 'phone') {
+                const numberToCopy = target.value; 
                 const ta = document.createElement("textarea");
                 ta.value = numberToCopy; ta.style.position = "fixed"; ta.style.left = "-9999px";
                 document.body.appendChild(ta); ta.focus(); ta.select();
@@ -3908,8 +4032,10 @@
 
         window.addEditRecipientToList = () => {
             const input = document.getElementById('edit-recipient-input');
-            const val = input ? input.value.trim() : '';
-            if (!val) return;
+            const raw = input ? input.value.trim() : '';
+            if (!raw) return;
+            const val = normalizeRecipient(raw);
+            if (!val) { showToast('Escribe un número, @usuario exacto o selecciona un contacto.', 'error'); return; }
             if (!editSelectedRecipients.includes(val)) {
                 editSelectedRecipients.push(val);
                 renderEditSelectedRecipients();
@@ -4160,6 +4286,29 @@
             document.getElementById('edit-modal').classList.replace('flex', 'hidden');
         };
 
+        function campaignEditPlan(dates, recipients, oldPending, processed, today) {
+            const key = (recipient, date) => JSON.stringify([recipient, date]);
+            const processedKeys = new Set(processed.map(m => key(m.recipient, m.date)));
+            const pendingByKey = new Map();
+            oldPending.forEach(m => {
+                const k = key(m.recipient, m.date);
+                if (!pendingByKey.has(k)) pendingByKey.set(k, m);
+            });
+            const entries = [];
+            const usedIds = new Set();
+            for (const recipient of new Set(recipients)) {
+                for (const date of new Set(dates)) {
+                    const k = key(recipient, date);
+                    const existing = pendingByKey.get(k);
+                    if (processedKeys.has(k) && !existing) continue;
+                    if (date < today && !existing) continue;
+                    entries.push({ recipient, date, existing });
+                    if (existing) usedIds.add(existing.id);
+                }
+            }
+            return { entries, removed: oldPending.filter(m => !usedIds.has(m.id)) };
+        }
+
         const editSaveBtn = document.getElementById('edit-save-btn');
         if(editSaveBtn) {
             editSaveBtn.addEventListener('click', async () => {
@@ -4182,8 +4331,10 @@
                 try {
                     if (currentEditCampaignName) {
                         const pendingRecInput = document.getElementById('edit-recipient-input')?.value.trim();
-                        if (pendingRecInput && !editSelectedRecipients.includes(pendingRecInput)) {
-                            editSelectedRecipients.push(pendingRecInput);
+                        if (pendingRecInput) {
+                            const normalized = normalizeRecipient(pendingRecInput);
+                            if (!normalized) { showToast('Destinatario no válido: usa un número o @usuario exacto.', 'error'); return; }
+                            if (!editSelectedRecipients.includes(normalized)) editSelectedRecipients.push(normalized);
                         }
                         if (editSelectedRecipients.length === 0) {
                             showToast("Agrega al menos un destinatario", "error");
@@ -4269,61 +4420,45 @@
                             dates.push(date);
                         }
 
-                        // Fecha y hora actual local para no recrear envíos pasados ni duplicar ya enviados
-                        const nowObj = new Date();
-                        const todayLocalStr = `${nowObj.getFullYear()}-${String(nowObj.getMonth() + 1).padStart(2, '0')}-${String(nowObj.getDate()).padStart(2, '0')}`;
-                        const nowTimeStr = `${String(nowObj.getHours()).padStart(2, '0')}:${String(nowObj.getMinutes()).padStart(2, '0')}`;
-
-                        const futureDates = dates.filter(d => {
-                            if (d > todayLocalStr) return true;
-                            if (d === todayLocalStr) return time >= nowTimeStr;
-                            return false;
-                        });
-
-                        const alreadyProcessedSet = new Set(
-                            allMessages
-                                .filter(m => m.name === currentEditCampaignName && (m.status === 'sent' || m.status === 'skipped'))
-                                .map(m => `${m.recipient}__${m.date}`)
-                        );
-
-                        const messagesRef = collection(db, 'artifacts', appId, 'users', currentUserId, 'messages');
-                        const oldPending = allMessages.filter(m => m.name === currentEditCampaignName && m.status === 'pending');
-
-                        const delBatch = writeBatch(db);
-                        oldPending.forEach(m => {
-                            delBatch.delete(doc(db, 'artifacts', appId, 'users', currentUserId, 'messages', m.id));
-                        });
-                        await delBatch.commit();
-
-                        const newPayloads = [];
-                        editSelectedRecipients.forEach(rec => {
-                            const personalizedText = window.personalizeMessageText ? window.personalizeMessageText(text, rec) : text;
-                            futureDates.forEach(d => {
-                                if (alreadyProcessedSet.has(`${rec}__${d}`)) return;
-                                newPayloads.push({
-                                    name,
-                                    recipient: rec,
-                                    date: d,
-                                    time,
-                                    text: personalizedText,
-                                    isRecurring: isRec,
-                                    frequency: isRec ? freq : null,
-                                    endDate: resolvedEndDate,
-                                    status: 'pending',
-                                    createdAt: serverTimestamp()
-                                });
-                            });
-                        });
-
-                        for (let i = 0; i < newPayloads.length; i += 500) {
-                            const batch = writeBatch(db);
-                            newPayloads.slice(i, i + 500).forEach(p => batch.set(doc(messagesRef), p));
-                            await batch.commit();
+                        // Hoy sigue siendo válido aunque la hora programada haya pasado.
+                        // Nunca borrar primero: conservar los IDs de los registros que coinciden.
+                        const campaignName = currentEditCampaignName;
+                        const oldPending = allMessages.filter(m => m.name === campaignName && m.status === 'pending');
+                        const processed = allMessages.filter(m => m.name === campaignName && (m.status === 'sent' || m.status === 'skipped'));
+                        const plan = campaignEditPlan(dates, editSelectedRecipients, oldPending, processed, window.getLocalDateStr());
+                        if (!plan.entries.length) {
+                            showToast("No hay mensajes pendientes válidos. No se modificó la campaña.", "error");
+                            return;
                         }
 
-                        showToast(`Campaña actualizada: ${newPayloads.length} mensajes programados`);
+                        const messagesRef = collection(db, 'artifacts', appId, 'users', currentUserId, 'messages');
+                        const writes = plan.entries.map(({recipient, date: d, existing}) => {
+                            const personalizedText = window.personalizeMessageText ? window.personalizeMessageText(text, recipient) : text;
+                            const payload = { name, recipient, date: d, time, text: personalizedText,
+                                isRecurring: isRec, frequency: isRec ? freq : null, endDate: resolvedEndDate };
+                            return existing
+                                ? { ref: doc(messagesRef, existing.id), payload, update: true }
+                                : { ref: doc(messagesRef), payload: {...payload, status: 'pending', createdAt: serverTimestamp()}, update: false };
+                        });
+                        // If possible, make the entire edit in a single atomic batch.
+                        const commitChanges = async (updates, deletes) => {
+                            const batch = writeBatch(db);
+                            updates.forEach(w => w.update ? batch.update(w.ref, w.payload) : batch.set(w.ref, w.payload));
+                            deletes.forEach(m => batch.delete(doc(messagesRef, m.id)));
+                            await batch.commit();
+                        };
+                        if (writes.length + plan.removed.length <= 500) {
+                            await commitChanges(writes, plan.removed);
+                        } else {
+                            // Save the replacement records before deleting obsolete ones.
+                            for (let i = 0; i < writes.length; i += 500) await commitChanges(writes.slice(i, i + 500), []);
+                            for (let i = 0; i < plan.removed.length; i += 500) await commitChanges([], plan.removed.slice(i, i + 500));
+                        }
+                        showToast(`Campaña actualizada: ${writes.length} mensajes programados`);
                     } else {
-                        const recipient = document.getElementById('edit-msg-recipient').value.trim();
+                        const rawRecipient = document.getElementById('edit-msg-recipient').value.trim();
+                        const original = allMessages.find(m => m.id === id);
+                        const recipient = original && original.recipient === rawRecipient ? rawRecipient : normalizeRecipient(rawRecipient);
                         if (!recipient) {
                             showToast("El destinatario es requerido", "error");
                             editSaveBtn.innerHTML = originalBtnContent;
@@ -4778,9 +4913,11 @@
             const finalRecipients = [...selectedRecipients];
             if (pendingInputVal) {
                 const splitEntries = pendingInputVal.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
-                splitEntries.forEach(entry => {
-                    if (!finalRecipients.includes(entry)) finalRecipients.push(entry);
-                });
+                for (const entry of splitEntries) {
+                    const normalized = normalizeRecipient(entry);
+                    if (!normalized) { showToast('Destinatario no válido: escribe número o @usuario exacto.', 'error'); return; }
+                    if (!finalRecipients.includes(normalized)) finalRecipients.push(normalized);
+                }
             }
 
             if (finalRecipients.length === 0) {
