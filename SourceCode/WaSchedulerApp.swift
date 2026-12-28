@@ -4,6 +4,31 @@ import UserNotifications
 import UIKit
 import Network
 
+// Shared weekday convention with the web UI: Sun=0, Mon=1, ... Sat=6.
+enum NotificationDayPlan {
+    static func build(baseDate: Date, days: Set<Int>, reminderHours: Int, calendar: Calendar = .current) -> (primary: Date?, reminders: [Date]) {
+        guard !days.isEmpty else { return (nil, []) }
+        let enabled: (Date) -> Bool = { date in
+            days.contains(calendar.component(.weekday, from: date) - 1)
+        }
+        let primary = (0..<7).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: baseDate)
+        }.first(where: enabled)
+        guard let first = primary else { return (nil, []) }
+        var reminders: [Date] = []
+        if reminderHours > 0 {
+            let stepSeconds = Double(reminderHours) * 3600
+            // A disabled weekday never consumes an eligible reminder slot.
+            for step in 1...2000 {
+                let candidate = first.addingTimeInterval(stepSeconds * Double(step))
+                if enabled(candidate) { reminders.append(candidate) }
+                if reminders.count == 8 { break }
+            }
+        }
+        return (first, reminders)
+    }
+}
+
 class WebViewBridge {
     static let shared = WebViewBridge()
     weak var webView: WKWebView?
@@ -299,6 +324,7 @@ struct ContentView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "openExternal")
         config.userContentController.add(context.coordinator, name: "openUsername")
         config.userContentController.add(context.coordinator, name: "syncAllNotifications")
+        config.userContentController.add(context.coordinator, name: "updateNotificationSettings")
         config.userContentController.add(context.coordinator, name: "testNotification")
         config.userContentController.add(context.coordinator, name: "webAppReady")
         config.userContentController.add(context.coordinator, name: "updateAppBadge")
@@ -427,6 +453,22 @@ struct ContentView: UIViewRepresentable {
                 return
             }
 
+            if message.name == "updateNotificationSettings", let settings = message.body as? [String: Any] {
+                var payload: [String: Any] = ["messages": []]
+                if let saved = UserDefaults.standard.data(forKey: "wascheduler_cached_notif_payload"),
+                   let cached = try? JSONSerialization.jsonObject(with: saved) as? [String: Any] {
+                    payload = cached
+                }
+                for key in ["waMode", "reminderHours", "notificationDays"] {
+                    if let value = settings[key] { payload[key] = value }
+                }
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload) {
+                    UserDefaults.standard.set(jsonData, forKey: "wascheduler_cached_notif_payload")
+                }
+                Self.scheduleNotificationsFromPayload(payload)
+                return
+            }
+
             if message.name == "syncAllNotifications", let payload = message.body as? [String: Any] {
                 if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []) {
                     UserDefaults.standard.set(jsonData, forKey: "wascheduler_cached_notif_payload")
@@ -436,15 +478,29 @@ struct ContentView: UIViewRepresentable {
             }
         }
 
+        // Prevent callbacks for stale settings from reinstating disabled weekdays.
+        private static var notificationScheduleRevision = 0
+        private static var lastScheduledIDs = Set<String>()
+
         static func scheduleNotificationsFromPayload(_ payload: [String: Any]) {
             let center = UNUserNotificationCenter.current()
             let items = (payload["messages"] as? [[String: Any]]) ?? []
             let reminderHours = (payload["reminderHours"] as? Int) ?? 2
             let waMode = (payload["waMode"] as? String) ?? "whatsapp"
+            // Missing key = legacy/default all days; explicitly empty array = paused.
+            let rawDays = (payload["notificationDays"] as? [Int]) ?? Array(0...6)
+            let days = Set(rawDays.filter { (0...6).contains($0) })
 
-            center.getPendingNotificationRequests { requests in
-                let idsToRemove = requests.map { $0.identifier }.filter { !$0.hasPrefix("test_notif_") }
-                center.removePendingNotificationRequests(withIdentifiers: idsToRemove)
+            DispatchQueue.main.async {
+                Self.notificationScheduleRevision += 1
+                let revision = Self.notificationScheduleRevision
+                center.getPendingNotificationRequests { requests in
+                    DispatchQueue.main.async {
+                        guard revision == Self.notificationScheduleRevision else { return }
+                        let existingIDs = Set(requests.map { $0.identifier }.filter { !$0.hasPrefix("test_notif_") })
+                        center.removePendingNotificationRequests(withIdentifiers: Array(existingIDs.union(Self.lastScheduledIDs)))
+                        Self.lastScheduledIDs = []
+                        guard !days.isEmpty else { return }
 
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyy-MM-dd HH:mm"
@@ -481,11 +537,12 @@ struct ContentView: UIViewRepresentable {
                     let waUsername = (item["waUsername"] as? String) ?? ""
                     let waNeedsRecipient = (item["waNeedsRecipient"] as? Bool) ?? false
                     let waConfirmUsername = (item["waConfirmUsername"] as? Bool) ?? false
-                    if baseDate > now {
+                    let plan = NotificationDayPlan.build(baseDate: baseDate, days: days, reminderHours: reminderHours)
+                    if let notificationDate = plan.primary, notificationDate > now {
                         mainQueue.append(ScheduledItem(
                             id: "\(id)_main",
                             messageId: id,
-                            date: baseDate,
+                            date: notificationDate,
                             title: "⏰ Envío pendiente: \(name)",
                             body: "Para \(recipient): \(text)",
                             isReminder: false,
@@ -493,13 +550,10 @@ struct ContentView: UIViewRepresentable {
                         ))
                     }
 
-                    if reminderHours > 0 {
-                        let stepSeconds = TimeInterval(reminderHours * 3600)
-                        for step in 1...8 {
-                            let remDate = baseDate.addingTimeInterval(stepSeconds * Double(step))
-                            if remDate > now && remDate.timeIntervalSince(now) <= 5 * 86400 {
+                    for (index, remDate) in plan.reminders.enumerated() {
+                        if remDate > now {
                                 reminderQueue.append(ScheduledItem(
-                                    id: "\(id)_rem_\(step)",
+                                    id: "\(id)_rem_\(index + 1)",
                                     messageId: id,
                                     date: remDate,
                                     title: "⚠️ Tienes mensajes que no has enviado",
@@ -507,7 +561,6 @@ struct ContentView: UIViewRepresentable {
                                     isReminder: true,
                                     waQuery: waQuery, waUsername: waUsername, waText: text, waNeedsRecipient: waNeedsRecipient, waConfirmUsername: waConfirmUsername
                                 ))
-                            }
                         }
                     }
                 }
@@ -519,6 +572,7 @@ struct ContentView: UIViewRepresentable {
                 var combined: [ScheduledItem] = Array(mainQueue.prefix(50))
                 let remainingSlots = max(0, 62 - combined.count)
                 combined.append(contentsOf: reminderQueue.prefix(remainingSlots))
+                Self.lastScheduledIDs = Set(combined.map { $0.id })
 
                 for entry in combined {
                         let content = UNMutableNotificationContent()
@@ -551,7 +605,9 @@ struct ContentView: UIViewRepresentable {
                         let request = UNNotificationRequest(identifier: entry.id, content: content, trigger: trigger)
                         center.add(request)
                     }
+                    }
                 }
+            }
         }
 
         func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
